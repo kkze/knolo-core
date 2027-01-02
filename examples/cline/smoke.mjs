@@ -55,7 +55,7 @@ try {
     send({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'knolo_status', arguments: {} } });
     const statusResp = await waitForId(3);
     assert.ok(!statusResp.error, 'knolo_status should succeed');
-    send({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'knolo_search', arguments: { imageId: 'glama-demo', query: 'policy', limit: 3 } } });
+    send({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'knolo_search', arguments: { imageIds: ['glama-demo'], query: 'policy', limit: 3 } } });
     const searchResp = await waitForId(4);
     assert.ok(!searchResp.error, 'knolo_search should succeed');
     const searchText = (searchResp.result?.content ?? []).map((item) => item.text ?? '').join('\n');
