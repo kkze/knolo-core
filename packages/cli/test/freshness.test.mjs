@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -183,6 +185,128 @@ test('repeated folder audits exclude only their valid output receipt and refuse 
   assert.match(invalid.stderr, /not a valid freshness receipt/);
   assert.equal(readFileSync(outPath, 'utf8'), before);
 });
+
+test('freshness refuses to overwrite a source through a hard-link output alias', (t) => {
+  const cwd = withTempDir(t, 'knolo-freshness-output-hardlink-');
+  const docsDir = path.join(cwd, 'docs');
+  mkdirSync(docsDir, { recursive: true });
+  const sourcePath = path.join(docsDir, 'source.json');
+  const aliasPath = path.join(docsDir, 'result.json');
+  const source =
+    JSON.stringify({
+      owner: 'docs',
+      source: 'catalog',
+      review_by: '2027-03-01',
+    }) + '\n';
+  writeFileSync(sourcePath, source);
+  linkSync(sourcePath, aliasPath);
+
+  const result = runCli(
+    [
+      'freshness',
+      './docs',
+      '--out',
+      './docs/result.json',
+      '--as-of',
+      '2026-12-27',
+      '--json',
+    ],
+    cwd
+  );
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /overwrite source file through an alias/);
+  assert.equal(readFileSync(sourcePath, 'utf8'), source);
+  assert.equal(readFileSync(aliasPath, 'utf8'), source);
+});
+
+test(
+  'freshness compares source and output paths case-insensitively on Windows',
+  { skip: process.platform !== 'win32' },
+  (t) => {
+    const cwd = withTempDir(t, 'knolo-freshness-output-case-');
+    const docsDir = path.join(cwd, 'docs');
+    mkdirSync(docsDir, { recursive: true });
+    const sourcePath = path.join(docsDir, 'source.json');
+    const source = JSON.stringify({ owner: 'docs', source: 'catalog' }) + '\n';
+    writeFileSync(sourcePath, source);
+
+    const result = runCli(
+      [
+        'freshness',
+        './docs/source.json',
+        '--out',
+        './docs/SOURCE.JSON',
+        '--as-of',
+        '2026-12-27',
+        '--json',
+      ],
+      cwd
+    );
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /overwrite the input file/);
+    assert.equal(readFileSync(sourcePath, 'utf8'), source);
+  }
+);
+
+test(
+  'freshness refuses a FIFO output instead of blocking on it',
+  { skip: process.platform === 'win32' },
+  (t) => {
+    const cwd = withTempDir(t, 'knolo-freshness-output-fifo-');
+    const docsDir = path.join(cwd, 'docs');
+    mkdirSync(docsDir, { recursive: true });
+    writeFileSync(
+      path.join(docsDir, 'source.md'),
+      'owner: docs\nsource: catalog\nreview_by: 2027-03-01\n'
+    );
+    const outputPath = path.join(cwd, 'receipt.json');
+    const fifo = spawnSync('mkfifo', [outputPath], { encoding: 'utf8' });
+    assert.equal(fifo.status, 0, fifo.stderr);
+
+    const result = runCli(
+      ['freshness', './docs', '--out', './receipt.json', '--json'],
+      cwd
+    );
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /not a regular file/);
+  }
+);
+
+test(
+  'freshness refuses an output symlink that would overwrite a source file',
+  { skip: process.platform === 'win32' },
+  (t) => {
+    const cwd = withTempDir(t, 'knolo-freshness-output-symlink-');
+    const docsDir = path.join(cwd, 'docs');
+    mkdirSync(docsDir, { recursive: true });
+    const sourcePath = path.join(docsDir, 'source.json');
+    const aliasPath = path.join(docsDir, 'result.json');
+    const source =
+      JSON.stringify({
+        owner: 'docs',
+        source: 'catalog',
+        review_by: '2027-03-01',
+      }) + '\n';
+    writeFileSync(sourcePath, source);
+    symlinkSync(sourcePath, aliasPath);
+
+    const result = runCli(
+      [
+        'freshness',
+        './docs',
+        '--out',
+        './docs/result.json',
+        '--as-of',
+        '2026-12-27',
+        '--json',
+      ],
+      cwd
+    );
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /symbolic link in --out path/);
+    assert.equal(readFileSync(sourcePath, 'utf8'), source);
+  }
+);
 
 test('configured source scans exclude a valid in-folder receipt on repeat and do not overwrite a configured source', (t) => {
   const cwd = withTempDir(t, 'knolo-freshness-output-config-');
@@ -417,4 +541,75 @@ test('pre-pack JSON parent/child merge lets child reviewBy override parent revie
   assert.equal(byId['inherit-parent'].source, 'catalog/base.csv');
 
   assert.equal(byId['intra-conflict'].status, 'invalid-review-by');
+});
+
+test('freshness writes --out to the exact path without trimming a leading space', (t) => {
+  const cwd = withTempDir(t, 'knolo-freshness-path-');
+  const input = {
+    review_by: '2027-03-01',
+    owner: 'support',
+    source: 'handbook',
+  };
+  writeFileSync(path.join(cwd, 'claim.json'), JSON.stringify(input));
+  // These are two distinct legal names on POSIX and Windows.
+  const neighbor = path.join(cwd, 'audit.json');
+  writeFileSync(neighbor, 'unrelated preexisting file');
+  const audit = runCli(
+    [
+      'freshness',
+      'claim.json',
+      '--out',
+      ' audit.json',
+      '--as-of',
+      ' 2026-12-20 ',
+      '--expiring-within',
+      ' 14 ',
+      '--json',
+    ],
+    cwd
+  );
+  assert.equal(audit.status, 0, audit.stderr);
+  assert.equal(readFileSync(neighbor, 'utf8'), 'unrelated preexisting file');
+  const written = JSON.parse(
+    readFileSync(path.join(cwd, ' audit.json'), 'utf8')
+  );
+  assert.equal(written.receiptDigest, JSON.parse(audit.stdout).receiptDigest);
+});
+
+test('freshness verify uses the exact --pack path including a leading space', (t) => {
+  const cwd = withTempDir(t, 'knolo-freshness-verify-path-');
+  const image = core.createKnowledgeImageV5({
+    actor: 'knolo-box',
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: new TextEncoder().encode(
+          'source: handbook.md\nowner: support\nreview_by: 2027-03-01\n\nPolicy text.'
+        ),
+        meta: { scope: 'docs', path: 'handbook.md' },
+      },
+    ],
+  });
+  const pack = ' knowledge.v5';
+  writeFileSync(path.join(cwd, pack), Buffer.from(image.bytes));
+  writeFileSync(path.join(cwd, 'knowledge.v5'), 'unrelated file');
+  const audit = runCli(
+    [
+      'freshness',
+      pack,
+      '--as-of',
+      '2026-12-20',
+      '--out',
+      'receipt.json',
+      '--json',
+    ],
+    cwd
+  );
+  assert.equal(audit.status, 0, audit.stderr);
+  const verify = runCli(
+    ['freshness', 'verify', 'receipt.json', '--pack', pack, '--json'],
+    cwd
+  );
+  assert.equal(verify.status, 0, verify.stderr);
+  assert.equal(JSON.parse(verify.stdout).replayedImage, true);
 });

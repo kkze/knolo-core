@@ -199,7 +199,15 @@ knolo add acme/refund-policy@1.2.0
 
 Successful installs are cached by SHA-256 and recorded in
 `knolo.lock.json`. A yanked version or an existing conflicting pin requires
-`--force`; digest and artifact validation cannot be bypassed.
+`--force`; digest and artifact validation cannot be bypassed. Replacing a
+pin keeps the previous pin in optional `history`. `knolo lock history`
+prints current and previous pins. See
+[Lockfile history](../../docs/guides/lockfile-history.md).
+
+`knolo drift` writes a monthly report of changed sources, overdue claims,
+and newer packs. `knolo eval run` and `knolo eval compare` score a fixed
+question set. See [Monthly drift report](../../docs/guides/drift-report.md)
+and [Evaluation compare](../../docs/guides/eval-compare.md).
 
 `knolo outdated` compares each pin with the latest release on the registry
 recorded in the lockfile. When the version strings match, one request is
