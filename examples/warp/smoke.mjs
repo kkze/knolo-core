@@ -169,7 +169,7 @@ test('warp mcp.json example mounts the pinned demo image over stdio', async () =
         method: 'tools/call',
         params: {
           name: 'knolo_search',
-          arguments: { imageId: 'glama-demo', query: 'policy', limit: 3 },
+          arguments: { imageIds: ['glama-demo'], query: 'policy', limit: 3 },
         },
       });
       const searchResp = await waitForId(4);
